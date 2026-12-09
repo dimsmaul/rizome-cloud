@@ -1,0 +1,57 @@
+# Rizome Cloud MVP. Scratch Postgres shares the app's network namespace,
+# because rizome only accepts a scratch server on localhost.
+#   RIZOME_CLOUD_KEY=$(openssl rand -hex 32) docker compose up --build
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: rizome-cloud/Dockerfile
+    environment:
+      DATABASE_URL: postgres://rizome:rizome@manager-db:5432/rizome_cloud
+      RIZOME_CLOUD_KEY: ${RIZOME_CLOUD_KEY:?set RIZOME_CLOUD_KEY to 64 hex chars}
+      RIZOME_SCRATCH_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+      RIZOME_ADMIN_EMAIL: ${RIZOME_ADMIN_EMAIL:-admin@rizome.local}
+      RIZOME_ADMIN_PASSWORD: ${RIZOME_ADMIN_PASSWORD:-admin12345}
+      # RIZOME_CLOUD_SECURE_COOKIE: "1"   # set when served over HTTPS
+    ports:
+      - "8080:8080"
+    volumes:
+      - data:/data
+    depends_on:
+      manager-db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Scratch is Postgres 18 only: projects on another major need another scratch.
+  scratch:
+    image: rizome-scratch:18
+    build:
+      context: ../rizome-rs
+      dockerfile: scratch.Dockerfile
+      args:
+        PG: "18"
+    network_mode: "service:app"
+    environment:
+      POSTGRES_PASSWORD: postgres
+    tmpfs:
+      - /var/lib/postgresql
+    restart: unless-stopped
+
+  manager-db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: rizome
+      POSTGRES_PASSWORD: rizome
+      POSTGRES_DB: rizome_cloud
+    volumes:
+      - manager:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rizome -d rizome_cloud"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  data:
+  manager:
