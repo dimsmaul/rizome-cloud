@@ -2,16 +2,18 @@ import { lazy, Suspense, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { ArrowRight, Circle, CircleAlert, CircleCheck, Database, FileText, FolderGit2, GitBranch, GitCommitHorizontal, GitCompareArrows, Lock, MoreHorizontal, Plus, RefreshCw, ShieldCheck, Zap } from 'lucide-react'
+import { ArrowRight, Circle, CircleAlert, CircleCheck, Database, FileText, Folder, FolderGit2, GitBranch, GitCommitHorizontal, GitCompareArrows, Lock, MoreHorizontal, Plus, RefreshCw, ShieldCheck, Zap } from 'lucide-react'
 import { api, errorMessage, queryClient } from '@/lib/api'
 import { useCan } from '@/lib/auth'
-import type { AuditEntry, Project, ProjectDetail, Target } from '@/lib/types'
+import type { AuditEntry, Err, Project, ProjectDetail, Target } from '@/lib/types'
 import { fmtTime, QueryError, shortHash } from '@/components/shared'
 import { PageHeader } from '@/components/rz/PageHeader'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -79,6 +81,83 @@ function DeleteProjectDialog({ project, onClose }: { project: Project; onClose: 
   )
 }
 
+/** Path changes re-sync server-side; commit-keyed caches may keep the same sha, so refetch them all. */
+function usePatchPath(pid: number, onDone?: () => void) {
+  return useMutation({
+    mutationFn: (path: string) => api.patch<Project>(`/projects/${pid}`, { path }),
+    onSuccess: (p) => {
+      p.sync_error?.length ? toast.error('Folder saved, but the build has errors') : toast.success(p.path ? `Project folder set to ${p.path}` : 'Project folder detected')
+      for (const k of ['project', 'nodes', 'commits', 'registry', 'graph', 'profile-resolution', 'targets']) queryClient.invalidateQueries({ queryKey: [k, pid] })
+      queryClient.invalidateQueries({ queryKey: ['projects'] })
+      queryClient.invalidateQueries({ queryKey: ['audit'] })
+      onDone?.()
+    },
+  })
+}
+
+function ChangeFolderDialog({ project, onClose }: { project: Project; onClose: () => void }) {
+  const [path, setPath] = useState(project.path ?? '')
+  const patch = usePatchPath(project.id, onClose)
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Change project folder</DialogTitle>
+          <DialogDescription>The folder in the repository that holds rizome.hcl.</DialogDescription>
+        </DialogHeader>
+        <form
+          className="space-y-1.5"
+          onSubmit={(e) => {
+            e.preventDefault()
+            patch.mutate(path.trim())
+          }}
+        >
+          <Label htmlFor="pf-path">Project folder</Label>
+          <Input id="pf-path" className="font-mono" value={path} onChange={(e) => setPath(e.target.value)} placeholder="auto-detect" autoFocus />
+          <p className="text-muted-foreground text-xs">Leave empty to find rizome.hcl automatically.</p>
+          {patch.error && (
+            <p role="alert" className="text-destructive text-xs">
+              {errorMessage(patch.error)}
+            </p>
+          )}
+          <DialogFooter className="pt-2">
+            <Button type="button" variant="outline" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={patch.isPending}>
+              {patch.isPending ? 'Saving…' : 'Save'}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function CandidateList({ pid, candidates, admin }: { pid: number; candidates: string[]; admin: boolean }) {
+  const patch = usePatchPath(pid)
+  return (
+    <div className="bg-card rounded-lg border p-4">
+      <p className="mb-3 text-sm font-medium">This repository has several rizome projects. Choose one:</p>
+      <ul className="divide-y rounded-md border">
+        {candidates.map((c) => (
+          <li key={c} className="flex items-center justify-between gap-3 px-3 py-2">
+            <span className="inline-flex min-w-0 items-center gap-1.5 font-mono text-xs">
+              <FolderGit2 className="text-muted-foreground size-3.5 shrink-0" />
+              <span className="truncate">{c || '/'}</span>
+            </span>
+            {admin && (
+              <Button size="sm" variant="outline" disabled={patch.isPending} onClick={() => patch.mutate(c, { onError: (e) => toast.error(errorMessage(e)) })}>
+                Use this folder
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 export default function ProjectPage() {
   const { id } = useParams()
   const pid = Number(id)
@@ -86,6 +165,7 @@ export default function ProjectPage() {
   const canSync = useCan('operator', 'admin')
   const [dlg, setDlg] = useState<Dlg>(null)
   const [delProject, setDelProject] = useState(false)
+  const [folderDlg, setFolderDlg] = useState(false)
   const close = () => setDlg(null)
   const [search, setSearch] = useSearchParams()
   const tab = search.get('tab') ?? 'overview'
@@ -135,6 +215,7 @@ export default function ProjectPage() {
   const commit = p.commit ?? '' // schema queries key on it: cached until the next sync
 
   const failed = !!p.sync_error?.length
+  const candidates = (p.sync_error as (Err & { candidates?: string[] })[] | null)?.find((e) => e.code === 'MULTIPLE_PROJECTS')?.candidates
   const firstTarget = targets.data?.[0]
 
   return (
@@ -184,6 +265,8 @@ export default function ProjectPage() {
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={() => setFolderDlg(true)}>Change project folder…</DropdownMenuItem>
+                  <DropdownMenuSeparator />
                   <DropdownMenuItem variant="destructive" onSelect={() => setDelProject(true)}>
                     Delete
                   </DropdownMenuItem>
@@ -198,6 +281,18 @@ export default function ProjectPage() {
             <FolderGit2 className="size-3.5 shrink-0" />
             <span className="truncate" title={p.repo_url}>{p.repo_url}</span>
           </span>
+          {(p as { use_github?: boolean }).use_github && (
+            <Badge variant="outline" className="rounded-md px-1.5 text-[11px] font-normal">via GitHub</Badge>
+          )}
+          {p.path && (
+            <>
+              <span>·</span>
+              <span className="inline-flex max-w-xs items-center gap-1.5 font-mono text-xs" title="Project folder">
+                <Folder className="size-3.5 shrink-0" />
+                <span className="truncate">{p.path}</span>
+              </span>
+            </>
+          )}
           <span>·</span>
           <span className="inline-flex items-center gap-1.5 font-mono text-xs">
             <GitBranch className="size-3.5" />
@@ -272,6 +367,7 @@ export default function ProjectPage() {
               </Button>
             )}
           </div>
+          {candidates && <CandidateList pid={pid} candidates={candidates} admin={admin} />}
           <div>
             <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold">
               rizome errors <span className="bg-destructive-muted text-destructive rounded-md px-1.5 text-xs font-medium">{p.sync_error.length}</span>
@@ -497,6 +593,7 @@ export default function ProjectPage() {
       {dlg?.kind === 'edit' && <TargetFormDialog key={dlg.t.id} projectId={pid} profiles={p.profiles ?? []} target={dlg.t} onClose={close} onDelete={() => setDlg({ kind: 'delete', t: dlg.t })} />}
       {dlg?.kind === 'delete' && <DeleteTargetDialog projectId={pid} target={dlg.t} onClose={close} />}
       {dlg?.kind === 'appliers' && <AppliersDialog projectId={pid} target={dlg.t} onClose={close} />}
+      {folderDlg && <ChangeFolderDialog project={p} onClose={() => setFolderDlg(false)} />}
       {delProject && <DeleteProjectDialog project={p} onClose={() => setDelProject(false)} />}
     </div>
   )

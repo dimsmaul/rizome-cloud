@@ -42,7 +42,7 @@ fn cache_put(k: String, v: &Value) {
 }
 
 fn cache_key(id: i64, p: &ProjectRow, endpoint: &str, params: &str) -> String {
-    format!("{id}:{}:{endpoint}:{params}", p.commit.as_deref().unwrap_or(""))
+    format!("{id}:{}:{}:{endpoint}:{params}", p.commit.as_deref().unwrap_or(""), p.path)
 }
 
 /// The project row and its folder; 409 until the first successful sync.

@@ -3,6 +3,7 @@
 mod auth;
 mod compare;
 mod deployments;
+mod github;
 mod notifications;
 mod plans;
 mod reset;
@@ -250,6 +251,7 @@ async fn main() {
     let api = Router::new()
         .merge(auth::router())
         .merge(projects::router())
+        .merge(github::router())
         .merge(targets::router())
         .merge(plans::router())
         .merge(schema::router())

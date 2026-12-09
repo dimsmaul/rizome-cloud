@@ -20,6 +20,7 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { useGithub } from '@/pages/Settings'
 
 type Project = ApiProject & { commit_subject?: string | null }
 
@@ -55,12 +56,22 @@ function RowMenu({ p }: { p: Project }) {
 function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const [f, setF] = useState({ name: '', repo_url: '', branch: 'main', path: '', token: '' })
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value })
+  const admin = useCan('admin')
+  const connected = !!useGithub().data?.connected
+  const [pick, setPick] = useState<'public' | 'github' | 'token' | null>(null)
+  const access = pick ?? (connected ? 'github' : 'public')
   const create = useMutation({
-    mutationFn: () => api.post<Project>('/projects', { ...f, token: f.token || undefined }),
+    mutationFn: () =>
+      api.post<Project>('/projects', {
+        ...f,
+        token: access === 'token' ? f.token || undefined : undefined,
+        ...(access === 'github' && { use_github: true }),
+      }),
     onSuccess: (p) => {
       toast.success(`Project ${p.name} created`)
       queryClient.invalidateQueries({ queryKey: ['projects'] })
       setF({ name: '', repo_url: '', branch: 'main', path: '', token: '' })
+      setPick(null)
       onOpenChange(false)
     },
     onError: (e) => toast.error(errorMessage(e)),
@@ -93,14 +104,51 @@ function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="p-path">Path</Label>
-              <Input id="p-path" value={f.path} onChange={set('path')} placeholder="db" />
+              <Input id="p-path" value={f.path} onChange={set('path')} placeholder="auto-detect" />
             </div>
           </div>
-          <p className="text-muted-foreground -mt-1 text-xs">Path is the folder containing rizome.hcl, e.g. db; leave empty for the repo root.</p>
+          <p className="text-muted-foreground -mt-1 text-xs">Leave empty to find rizome.hcl automatically.</p>
           <div className="space-y-1.5">
-            <Label htmlFor="p-token">Access token (optional)</Label>
-            <Input id="p-token" type="password" autoComplete="off" value={f.token} onChange={set('token')} />
+            <Label id="p-access-label">Repository access</Label>
+            <div role="radiogroup" aria-labelledby="p-access-label" className="bg-muted flex rounded-md p-0.5">
+              {(
+                [
+                  ['public', 'Public repo'],
+                  ['github', 'GitHub connection'],
+                  ['token', 'Access token'],
+                ] as const
+              ).map(([v, label]) => (
+                <Button
+                  key={v}
+                  type="button"
+                  role="radio"
+                  aria-checked={access === v}
+                  size="sm"
+                  variant={access === v ? 'outline' : 'ghost'}
+                  className={`flex-1 ${access === v ? '' : 'text-muted-foreground'}`}
+                  disabled={v === 'github' && !connected}
+                  onClick={() => setPick(v)}
+                >
+                  {label}
+                </Button>
+              ))}
+            </div>
+            {!connected && (
+              <p className="text-muted-foreground text-xs">
+                {admin ? (
+                  <Link to="/settings" className="underline underline-offset-2 hover:text-foreground">Connect GitHub in Settings</Link>
+                ) : (
+                  'Connect GitHub in Settings'
+                )}
+              </p>
+            )}
           </div>
+          {access === 'token' && (
+            <div className="space-y-1.5">
+              <Label htmlFor="p-token">Access token (optional)</Label>
+              <Input id="p-token" type="password" autoComplete="off" value={f.token} onChange={set('token')} />
+            </div>
+          )}
           <DialogFooter>
             <Button type="submit" disabled={create.isPending}>
               {create.isPending ? 'Creating…' : 'Create'}

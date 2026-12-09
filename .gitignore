@@ -1,4 +1,5 @@
 .devkey
+.github-oauth.env
 server/target/
 web/node_modules/
 web/dist/

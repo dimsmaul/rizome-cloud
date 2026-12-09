@@ -1,7 +1,7 @@
 import { Suspense, lazy, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { FolderGit2, MoreVertical, PanelLeft, Rocket, ScrollText, Users, Waypoints } from 'lucide-react'
+import { FolderGit2, MoreVertical, PanelLeft, Rocket, ScrollText, Settings, Users, Waypoints } from 'lucide-react'
 import { NotificationsBell } from '@/components/Notifications'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
@@ -20,6 +20,7 @@ import UsersPage from '@/pages/Users'
 import AuditPage from '@/pages/Audit'
 import DeploymentsPage from '@/pages/Deployments'
 import NodePage from '@/pages/Node'
+import SettingsPage from '@/pages/Settings'
 
 const Reset = lazy(() => import('@/pages/Reset'))
 
@@ -38,6 +39,7 @@ export default function App() {
         <Route path="plans/:id" element={<PlanPage />} />
         <Route path="users" element={<UsersPage />} />
         <Route path="audit" element={<AuditPage />} />
+        <Route path="settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/projects" replace />} />
       </Route>
     </Routes>
@@ -90,7 +92,7 @@ function Shell() {
   const seg = pathname.split('/')[1]
   // targets and plans live under a project, so Projects stays the active section there
   const inProjects = seg === 'projects' || seg === 'targets' || seg === 'plans'
-  const section = { deployments: 'Deployments', audit: 'Audit log', users: 'Users' }[seg]
+  const section = { deployments: 'Deployments', audit: 'Audit log', users: 'Users', settings: 'Settings' }[seg]
   const crumbs: { label: string; to?: string }[] = []
   if (section) crumbs.push({ label: section })
   if (inProjects) crumbs.push({ label: 'Projects', to: '/projects' })
@@ -132,6 +134,7 @@ function Shell() {
               <NavLink to="/deployments" className={link}><Rocket className="size-4" />Deployments</NavLink>
               <NavLink to="/audit" className={link}><ScrollText className="size-4" />Audit log</NavLink>
               {me.role === 'admin' && <NavLink to="/users" className={link}><Users className="size-4" />Users</NavLink>}
+              {me.role === 'admin' && <NavLink to="/settings" className={link}><Settings className="size-4" />Settings</NavLink>}
             </nav>
           </div>
           <div className="mt-auto">
