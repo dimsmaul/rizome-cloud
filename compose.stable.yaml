@@ -1,0 +1,64 @@
+# Rizome Cloud from the published image: no source checkout or Rust/Bun build needed.
+#   export RIZOME_CLOUD_KEY=$(openssl rand -hex 32)   # keep it: it decrypts every stored credential
+#   docker compose -f compose.stable.yaml up -d
+#   open http://localhost:8080   admin@rizome.local / admin12345 (change via RIZOME_ADMIN_*)
+# A database on this machine is reachable from the app as host.docker.internal.
+name: rizome-cloud
+
+services:
+  app:
+    image: ghcr.io/dimsmaul/rizona-cloud:${RIZOME_CLOUD_VERSION:-0.1.1}
+    # ponytail: CI builds amd64 only; Apple Silicon runs it emulated. Add arm64 to CI if that is too slow.
+    platform: linux/amd64
+    environment:
+      DATABASE_URL: postgres://rizome:rizome@manager-db:5432/rizome_cloud
+      RIZOME_CLOUD_KEY: ${RIZOME_CLOUD_KEY:?set RIZOME_CLOUD_KEY to 64 hex chars}
+      RIZOME_SCRATCH_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+      RIZOME_ADMIN_EMAIL: ${RIZOME_ADMIN_EMAIL:-admin@rizome.local}
+      RIZOME_ADMIN_PASSWORD: ${RIZOME_ADMIN_PASSWORD:-admin12345}
+    ports:
+      - "127.0.0.1:${RIZOME_CLOUD_PORT:-8080}:8080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - data:/data
+    depends_on:
+      manager-db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Scratch Postgres for building plans. rizome only accepts a localhost scratch,
+  # so it shares the app's network namespace. Postgres 18 only.
+  scratch:
+    image: rizome-scratch:18
+    build:
+      dockerfile_inline: |
+        FROM postgres:18
+        RUN apt-get update \
+         && apt-get install -y --no-install-recommends postgresql-18-plpgsql-check postgresql-18-pgvector \
+         && rm -rf /var/lib/apt/lists/*
+    network_mode: "service:app"
+    environment:
+      POSTGRES_PASSWORD: postgres
+    tmpfs:
+      - /var/lib/postgresql
+    restart: unless-stopped
+
+  manager-db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: rizome
+      POSTGRES_PASSWORD: rizome
+      POSTGRES_DB: rizome_cloud
+    volumes:
+      - manager:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rizome -d rizome_cloud"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  data:
+  manager:
